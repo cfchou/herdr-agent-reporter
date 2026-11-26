@@ -1,0 +1,36 @@
+id = "local.agent-screen-reporter"
+name = "Agent Screen Reporter"
+version = "0.2.0"
+min_herdr_version = "0.9.5"
+description = "Headless, screen-based lifecycle reporting for agents Herdr cannot see behind wrappers (pty proxies, subprocess launchers). Classifies with Herdr's installed detection manifests."
+platforms = ["macos", "linux"]
+
+# The reporter itself, headless: this command keeps running as a child of the
+# Herdr server (no pane, no tab). Herdr runs it after session restore and
+# again after a live handoff. A copy that finds a healthy reporter for this
+# server exits at once; one that finds an orphan of a previous server waits
+# for it to exit and takes over. The reporter exits by itself when its parent
+# (the server) goes away; Herdr 0.9.5 does not stop it.
+[[startup]]
+command = ["sh", "bin/agent-screen-reporter", "run"]
+
+[[actions]]
+id = "start"
+title = "Agent Screen Reporter: start"
+description = "Start the headless reporter unless one is already running on this server."
+contexts = ["global"]
+command = ["sh", "bin/agent-screen-reporter", "run"]
+
+[[actions]]
+id = "stop"
+title = "Agent Screen Reporter: stop"
+description = "Stop the reporter; it releases the registrations it owns. Run this before disabling or unlinking the plugin."
+contexts = ["global"]
+command = ["sh", "bin/agent-screen-reporter", "stop"]
+
+[[actions]]
+id = "status"
+title = "Agent Screen Reporter: status"
+description = "Write reporter state, config mappings and owned registrations to the plugin log."
+contexts = ["global"]
+command = ["sh", "bin/agent-screen-reporter", "status"]

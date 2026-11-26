@@ -1,0 +1,7 @@
+  Requesting permission to run: git branch --show-current
+
+  ❯ Allow once
+    Allow for this session
+    Deny
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+  esc to cancel

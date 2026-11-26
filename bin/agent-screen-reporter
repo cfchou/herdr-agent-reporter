@@ -1,0 +1,16 @@
+#!/bin/sh
+# Launcher for the Agent Screen Reporter Herdr plugin.
+# Picks a Python 3.9+ (ASR_PYTHON, then python3 on PATH, then /usr/bin/python3)
+# and execs it, so the Python process stays the Herdr server's direct child:
+# its parent pid is what the reporter's watchdog follows to notice the server
+# going away.
+root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+for py in "${ASR_PYTHON:-}" python3 /usr/bin/python3; do
+  [ -n "$py" ] || continue
+  command -v "$py" >/dev/null 2>&1 || continue
+  if "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+    PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m agent_screen_reporter "$@"
+  fi
+done
+echo "agent-screen-reporter: needs python3 >= 3.9" >&2
+exit 127

@@ -1,0 +1,51 @@
+# Agent Screen Reporter configuration (all keys optional).
+#
+# Copy to the plugin's config dir, which `herdr plugin config-dir
+# local.agent-screen-reporter` prints, as config.toml. The reporter reads it
+# when it starts: run the "stop" action, then the "start" action (or restart
+# Herdr) after editing.
+
+# How often every pane is checked, in milliseconds (250..60000).
+poll_interval_ms = 1000
+
+# Kind selection order: [pane_kinds] below, then the terminal title, then the
+# pane label. Matching is conservative; when no kind is reliable the pane is
+# left alone (or reported as "unknown" when mapped as "unknown").
+title_matching = true
+label_matching = true
+
+# Look for the agent's process under the pane's process tree (through pty
+# proxies such as `atuin pty-proxy`). A title alone does not claim a pane when
+# no such process runs, and the registration is released when it exits.
+process_check = true
+process_check_interval_ms = 3000
+
+# Register panes whose kind is "unknown" as agent "unknown", state "unknown".
+report_unknown = true
+
+# Polls a new candidate must be seen before the first report (gives Herdr's
+# own detection the first chance), and polls without evidence before release.
+claim_after_polls = 2
+release_after_polls = 2
+
+# How long the reporter waits for the Herdr API when it starts (seconds).
+startup_timeout_s = 30
+
+log_level = "info"             # debug | info | warning | error
+
+# Optional explicit pane-id -> kind mappings; they win over title and label.
+# Kinds: opencode, claude, codex, grok, agy, or "unknown" (registered with
+# state "unknown", no screen classification). Pane ids come from
+# `herdr pane list`; a pane moved to another workspace gets a new id.
+# A mapping never overrides an agent Herdr already detects in that pane.
+[pane_kinds]
+"w33:p12" = "opencode"
+"w2H:p8" = "unknown"
+
+# Optional process names per kind (defaults shown).
+[process_names]
+opencode = ["opencode"]
+claude = ["claude", "claude-code"]
+codex = ["codex"]
+grok = ["grok"]
+agy = ["agy", "antigravity"]

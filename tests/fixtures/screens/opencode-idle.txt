@@ -1,0 +1,9 @@
+  ┃  Build a tiny CLI that prints the current git branch.
+  ┃
+  ┃  Done. Added bin/branch and a test.
+
+  ┃
+  ┃  Ask anything... "Fix a TODO in the codebase"
+  ┃
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   Build  Claude Sonnet 4.5 Anthropic                       tab agents  ctrl+p commands

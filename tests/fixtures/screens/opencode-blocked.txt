@@ -1,0 +1,7 @@
+  ┃  Build a tiny CLI that prints the current git branch.
+
+  △ Permission required
+    $ git branch --show-current
+
+    Allow once   Allow always   Reject
+                                              ⇆ tab  ↑↓ select  enter confirm  esc dismiss

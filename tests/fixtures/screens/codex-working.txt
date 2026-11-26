@@ -1,0 +1,8 @@
+• Explored
+  └ List ls -la
+
+• Working (14s • esc to interrupt)
+
+› Ask Codex to do anything
+
+  gpt-5-codex high · 91% context left
