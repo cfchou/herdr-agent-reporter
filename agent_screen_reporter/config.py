@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import PLUGIN_ID, SUPPORTED_KINDS, UNKNOWN_KIND
 from . import tomlmini
+from .callsign import DEFAULT_CODES, KIND_RE, parse_codes
 
 DEFAULT_PROCESS_NAMES: Dict[str, Tuple[str, ...]] = {
     "opencode": ("opencode",),
@@ -41,6 +42,10 @@ class Config:
     release_after_polls: int = 2
     # How long the reporter waits for the Herdr API at start (seconds).
     startup_timeout_s: int = 30
+    # Name every unnamed live agent <code><n> (oc1, cl2, ...) as soon as
+    # Herdr reports it; kind -> code.
+    callsigns: bool = True
+    callsign_codes: Dict[str, str] = field(default_factory=lambda: dict(DEFAULT_CODES))
     log_level: str = "info"
     path: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
@@ -110,7 +115,7 @@ _KNOWN_KEYS = {
     "poll_interval_ms", "pane_kinds", "title_matching", "label_matching",
     "process_check", "process_check_interval_ms", "process_names",
     "report_unknown", "claim_after_polls", "release_after_polls",
-    "startup_timeout_s", "log_level",
+    "startup_timeout_s", "log_level", "callsigns", "callsign_codes",
 }
 
 
@@ -130,6 +135,8 @@ def from_mapping(raw: Dict[str, Any], path: Optional[str] = None) -> Config:
     cfg.label_matching = _as_bool(raw, "label_matching", cfg.label_matching, w)
     cfg.process_check = _as_bool(raw, "process_check", cfg.process_check, w)
     cfg.report_unknown = _as_bool(raw, "report_unknown", cfg.report_unknown, w)
+    cfg.callsigns = _as_bool(raw, "callsigns", cfg.callsigns, w)
+    cfg.callsign_codes = parse_codes(raw.get("callsign_codes"), w)
 
     level = raw.get("log_level", cfg.log_level)
     if level not in ("debug", "info", "warning", "error"):
@@ -149,8 +156,13 @@ def from_mapping(raw: Dict[str, Any], path: Optional[str] = None) -> Config:
         w.append("process_names: expected a table of kind = [names]")
         names = {}
     for kind, value in names.items():
-        if kind not in SUPPORTED_KINDS:
-            w.append(f"process_names.{kind}: unknown kind ignored")
+        # Any Herdr kind: reports use the supported kinds' entries, the
+        # callsign phantom check uses every kind's.
+        kind = str(kind).strip().lower()
+        if kind in ("antigravity", "antigravity-cli"):
+            kind = "agy"
+        if not KIND_RE.fullmatch(kind):
+            w.append(f"process_names.{kind}: invalid kind ignored")
             continue
         if not (isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)):
             w.append(f"process_names.{kind}: expected a non-empty list of names, keeping defaults")

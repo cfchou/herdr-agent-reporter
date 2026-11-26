@@ -13,6 +13,9 @@ and publishes the result with
 lifecycle rules of its own. Supported kinds: `opencode`, `claude`, `codex`,
 `grok`, `agy`. States: `idle`, `working`, `blocked`, `unknown`.
 
+It also gives every unnamed agent a short name, a **callsign** such as `oc1`
+or `cl2`, as soon as Herdr reports the agent (see [Callsigns](#callsigns)).
+
 It runs **headless**: no pane, no tab. The `[[startup]]` command itself is the
 reporter, a child process of the Herdr server.
 
@@ -98,6 +101,48 @@ found. Screen contents are never logged.
    that registered (verified on 0.9.5), so native and other registrations are
    not affected.
 
+## Callsigns
+
+Every unnamed live agent gets the name `<code><n>`. The code comes from the
+agent's kind: `opencode` oc, `codex` cx, `claude` cl, `grok` gk, `agy` ag.
+`n` is the smallest positive number that no live agent uses with that code.
+With `oc1` and `oc3` live, the next OpenCode agent becomes `oc2`. This is the
+rule of the herdr-callsign skill (`name-all.sh`), so both can run side by
+side.
+
+- **Which agents**: all of them, whatever registered them: Herdr's own
+  detection, hook integrations, this reporter, other plugins.
+- **Named agents keep their name**, callsign or not.
+  `herdr agent start reviewer …` keeps `reviewer`: Herdr sets that name
+  before it announces the agent.
+- **How fast**: the reporter keeps one `events.subscribe` connection open and
+  names agents on each `pane.agent_detected` event. Measured on 0.9.5: about
+  70 ms after the reporter registers a wrapped agent; in the same second for
+  an agent Herdr detects itself. At start it names the agents already there.
+- **Phantoms are skipped.** After a live handoff, Herdr 0.9.5 shows an agent
+  in every pane that still carries a hook's session record, even when only a
+  shell runs there. Before naming an agent, the reporter looks for its process
+  in the pane (foreground, then the process tree under a wrapper). A missing
+  process means no name; the log says so once, and the pane is checked again
+  every 30 s and on each event. A failed lookup does not block the name.
+  For a kind outside the five above, add its executable to `[process_names]`
+  (otherwise the kind name itself is looked for).
+  `process_check = false` turns this off. (After a server *restart* Herdr
+  instead starts `claude --resume <id>` in such a pane: a real agent, named.)
+- **A taken name** (for example a pending `agent start oc1`) moves to the next
+  number. After 3 taken names for one pane, that pane is tried again 30 s
+  later; the other panes are still named. A pane whose rename failed for
+  another reason waits 60 s.
+- **With the herdr-callsign skill**: both use the same rule, so they never
+  fight over a name. The skill's `name-all.sh` has no phantom check and uses
+  the built-in codes only: when it runs, it names phantoms too, and custom
+  `[callsign_codes]` apply only to agents the plugin names first.
+- Herdr clears a name when the agent exits or its registration is released;
+  the next agent gets the lowest free number again. Names survive state
+  updates and a live handoff (observed on 0.9.5).
+- Turn it off with `callsigns = false`, or change codes in `[callsign_codes]`
+  (see `examples/config.toml`). `scan` lists the names it would give.
+
 ## Lifecycle (verified on Herdr 0.9.5)
 
 - **One reporter per server**: an exclusive `flock` per server socket. A new
@@ -123,6 +168,8 @@ found. Screen contents are never logged.
   `stop` with no reporter running releases what a crashed one left, too.
 - **Sequence numbers** are saved per server (`seq-<server>.json`), so reports
   stay ordered across restarts and backwards clock steps.
+- **Callsign thread**: stops with the reporter. It renames nothing after a
+  stop signal, a takeover (`SIGUSR1`) or the loss of its parent server.
 
 ## Tests and validation
 
@@ -159,7 +206,8 @@ herdr server stop
   in. Behind a wrapper, Herdr 0.9.5 then shows no agent and ignores reports
   for that pane from every source, including this plugin (verified). The
   record also stays after the agent exits. The reporter detects this and
-  leaves those panes alone. Agents without such a record (for example
+  leaves those panes alone (Herdr shows no agent there, so they get no
+  callsign either). Agents without such a record (for example
   OpenCode here, or any agent whose integration is not installed) are
   reported normally. Whether to uninstall an integration for agents you run
   behind a wrapper is your call; this plugin does not change it.

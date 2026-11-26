@@ -420,5 +420,77 @@ class ReviewRegressionTests(Base):
         self.assertIn("-ww", calls[0][0])
         self.assertEqual(calls[0][1], "C")
 
+class CallsignLifecycleTests(Base):
+    def test_watcher_starts_only_when_on(self):
+        from tests.fakes import FakePane
+        self.cfg.callsigns = False
+        self.assertIsNone(lifecycle.start_callsigns(self.cfg, self.h, stop=lambda: True, can_mutate=lambda: True))
+        self.cfg.callsigns = True
+        self.cfg.callsign_codes = {}
+        self.assertIsNone(lifecycle.start_callsigns(self.cfg, self.h, stop=lambda: True, can_mutate=lambda: True))
+        self.cfg.callsign_codes = {"opencode": "oc"}
+        self.h.add(FakePane("w1:p1", "t1", native="opencode"))
+        done = threading.Event()
+
+        def stop():  # run until the first pass has named the agent
+            if any(c[0] == "rename" for c in self.h.calls):
+                done.set()
+            return done.is_set()
+
+        watcher = lifecycle.start_callsigns(self.cfg, self.h, stop=stop, can_mutate=lambda: True)
+        self.assertIsNotNone(watcher)
+        watcher.join(5)
+        self.assertFalse(watcher.is_alive())
+        self.assertEqual(self.h.list_agents()[0]["name"], "oc1")
+
+    def test_run_waits_for_the_callsign_thread_before_freeing_the_lock(self):
+        # Review finding 7: no rename may still be in flight when a successor
+        # starts; releases come first (SIGHUP leaves about 0.4 s for them).
+        order = []
+        watcher = mock.Mock()
+        watcher.join.side_effect = lambda timeout: order.append(("join", timeout))
+        engine = mock.Mock()
+        engine.shutdown.side_effect = lambda **kw: order.append("shutdown") or 0
+        server_lock = mock.Mock()
+        server_lock.release.side_effect = lambda: order.append("unlock")
+        with mock.patch.object(lifecycle.os, "getppid", return_value=SERVER), \
+                mock.patch.object(lifecycle, "acquire_reporter_lock", return_value=server_lock), \
+                mock.patch.object(lifecycle, "Engine", return_value=engine), \
+                mock.patch.object(lifecycle, "run_loop", return_value="stopped"), \
+                mock.patch.object(lifecycle, "start_callsigns", return_value=watcher), \
+                mock.patch.object(lifecycle, "install_signal_handlers"), \
+                mock.patch.object(lifecycle, "_detach_output"), \
+                mock.patch.object(lifecycle, "setup_logging"), \
+                mock.patch.object(lifecycle, "ParentWatch") as parent_watch:
+            parent_watch.return_value.orphaned.return_value = False
+            rc = lifecycle.run(self.cfg, self.h, self.paths, out=self.out.append, inspector=self.insp, env={})
+        self.assertEqual(rc, 0)
+        self.assertEqual(order, ["shutdown", ("join", lifecycle.CALLSIGN_JOIN_S), "unlock"])
+
+    def test_status_shows_callsigns(self):
+        lifecycle.status(self.cfg, self.h, self.paths, out=self.out.append, inspector=self.insp)
+        self.assertIn("callsigns     : on (agy ag, claude cl, codex cx, grok gk, opencode oc)", self.out)
+        self.cfg.callsigns = False
+        self.out.clear()
+        lifecycle.status(self.cfg, self.h, self.paths, out=self.out.append, inspector=self.insp)
+        self.assertIn("callsigns     : off", self.out)
+
+    def test_scan_shows_phantoms(self):
+        from tests.fakes import FakePane, table
+        self.h.add(FakePane("w1:p1", "t1", native="claude", shell_pid=100, foreground=[["-zsh"]]))
+        self.h.add(FakePane("w1:p2", "t2", native="claude", shell_pid=200, foreground=[["claude"]]))
+        with mock.patch.object(lifecycle.procs, "snapshot", return_value=table((100, 1, "-zsh"))):
+            lifecycle.scan(self.cfg, self.h, out=self.out.append)
+        self.assertIn("  w1:p2        claude    -> cl1", self.out)
+        self.assertIn("  w1:p1        claude    skipped: no claude process in the pane (phantom)", self.out)
+
+    def test_scan_lists_callsigns_without_renaming(self):
+        from tests.fakes import FakePane
+        self.h.add(FakePane("w1:p1", "t1", native="claude"))
+        lifecycle.scan(self.cfg, self.h, out=self.out.append)
+        self.assertIn("  w1:p1        claude    -> cl1", self.out)
+        self.assertNotIn("rename", [c[0] for c in self.h.calls])
+
+
 if __name__ == "__main__":
     unittest.main()

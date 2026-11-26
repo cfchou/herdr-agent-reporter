@@ -1,11 +1,12 @@
 """Thin access layer for Herdr.
 
-Reads (pane list, detection screen, process info) use the socket API, one
-short connection per request, so a server restart or live handoff only costs
-the requests that were in flight. Mutations and classification use the
-``herdr`` CLI: ``pane report-agent``, ``pane release-agent`` and
-``agent explain --file``. Shutdown releases go over the socket in one
-batch (see ``release_many_api``).
+Reads (pane list, detection screen, process info, agent list) use the socket
+API, one short connection per request, so a server restart or live handoff
+only costs the requests that were in flight. Registrations and
+classification use the ``herdr`` CLI: ``pane report-agent``,
+``pane release-agent`` and ``agent explain --file``. Shutdown releases go
+over the socket in one batch (see ``release_many_api``). Callsigns use
+``agent.rename`` and one long-lived ``events.subscribe`` connection.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import os
 import shutil
 import socket
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -108,12 +110,18 @@ class Herdr:
         self.env["HERDR_SOCKET_PATH"] = self.socket_path
         self.herdr_bin = herdr_bin or self.env.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
         self.timeout = timeout
+        # Request ids; the callsign thread and the main poll share this object.
         self._ids = 0
+        self._ids_lock = threading.Lock()
+
+    def _next_id(self) -> str:
+        with self._ids_lock:
+            self._ids += 1
+            return f"asr:{self._ids}"
 
     # ------------------------------------------------------------ socket
     def request(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
-        self._ids += 1
-        payload = json.dumps({"id": f"asr:{self._ids}", "method": method, "params": params or {}}) + "\n"
+        payload = json.dumps({"id": self._next_id(), "method": method, "params": params or {}}) + "\n"
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(timeout or self.timeout)
         try:
@@ -164,6 +172,54 @@ class Herdr:
     def process_info(self, pane_id: str) -> ProcessInfo:
         result = self.request("pane.process_info", {"pane_id": pane_id})
         return ProcessInfo.from_api(result.get("process_info") or {})
+
+    def list_agents(self) -> List[Dict[str, Any]]:
+        """Live agents, from any source; each has ``pane_id``, ``agent`` and ``name``."""
+        return list(self.request("agent.list").get("agents") or [])
+
+    def get_agent(self, target: str) -> Optional[Dict[str, Any]]:
+        """The agent in a pane, or None when the pane has none (or is gone)."""
+        try:
+            return self.request("agent.get", {"target": target}).get("agent") or None
+        except HerdrError as exc:
+            if exc.code == "agent_not_found":
+                return None
+            raise
+
+    def rename_agent(self, target: str, name: str) -> Dict[str, Any]:
+        return self.request("agent.rename", {"target": target, "name": name}).get("agent") or {}
+
+    def subscribe(self, subscriptions: Sequence[Dict[str, Any]], read_timeout: float = 1.0) -> "EventStream":
+        """Open a long-lived ``events.subscribe`` connection. Raises
+        HerdrUnavailable when no server answers, HerdrError when it refuses."""
+        payload = json.dumps({"id": self._next_id(), "method": "events.subscribe",
+                              "params": {"subscriptions": list(subscriptions)}}) + "\n"
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect(self.socket_path)
+            sock.sendall(payload.encode("utf-8"))
+        except OSError as exc:
+            sock.close()
+            raise HerdrUnavailable(f"events.subscribe: {exc.__class__.__name__}") from None
+        stream = EventStream(sock, read_timeout)
+        try:
+            reply = stream.next(timeout=self.timeout)
+            if reply is None:
+                raise HerdrUnavailable("events.subscribe: no reply")
+            if "error" in reply:
+                err = reply["error"] or {}
+                code = err.get("code", "error")
+                if code in UNAVAILABLE_CODES:
+                    raise HerdrUnavailable(f"events.subscribe: {code}")
+                raise HerdrError(code, err.get("message", ""))
+            if not isinstance(reply.get("result"), dict):
+                # A malformed or unexpected first line: not subscribed.
+                raise HerdrUnavailable("events.subscribe: unexpected reply")
+        except BaseException:
+            stream.close()
+            raise
+        return stream
 
     # --------------------------------------------------------------- CLI
     def cli(self, args: Sequence[str], timeout: Optional[float] = None) -> CliResult:
@@ -232,8 +288,7 @@ class Herdr:
         pending = []
         sent: List[str] = []
         for params in releases:
-            self._ids += 1
-            line = json.dumps({"id": f"asr:{self._ids}", "method": "pane.release_agent", "params": dict(params)}) + "\n"
+            line = json.dumps({"id": self._next_id(), "method": "pane.release_agent", "params": dict(params)}) + "\n"
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             sock.settimeout(0.2)
             try:
@@ -274,6 +329,48 @@ class Herdr:
             return json.loads(res.stdout)
         except ValueError:
             raise HerdrError("explain_failed", "non-JSON output") from None
+
+
+class EventStream:
+    """One ``events.subscribe`` connection: newline-delimited JSON messages."""
+
+    def __init__(self, sock: socket.socket, read_timeout: float = 1.0) -> None:
+        self._sock = sock
+        self._buf = b""
+        self.read_timeout = read_timeout
+
+    def next(self, timeout: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        """The next message, or None when nothing arrives within the timeout.
+        Raises HerdrUnavailable when the server closes the connection."""
+        self._sock.settimeout(self.read_timeout if timeout is None else timeout)
+        while b"\n" not in self._buf:
+            try:
+                chunk = self._sock.recv(65536)
+            except socket.timeout:
+                return None
+            except OSError as exc:
+                raise HerdrUnavailable(f"event stream: {exc.__class__.__name__}") from None
+            if not chunk:
+                raise HerdrUnavailable("event stream closed")
+            self._buf += chunk
+        line, _, self._buf = self._buf.partition(b"\n")
+        try:
+            msg = json.loads(line.decode("utf-8"))
+        except ValueError:
+            return {}
+        return msg if isinstance(msg, dict) else {}
+
+    def close(self) -> None:
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+    def __enter__(self) -> "EventStream":
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
 
 
 def _parse_error(text: str) -> Optional[HerdrError]:

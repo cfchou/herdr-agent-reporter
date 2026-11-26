@@ -17,6 +17,7 @@ orphaned instead), so the reporter supervises itself:
   registrations (handoff) or is gone (server stop).
 * ``stop`` signals the recorded pid after checking that it is a live
   agent_screen_reporter process with the recorded start time.
+* A second thread names new agents with callsigns (see ``callsign``).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 from . import PLUGIN_ID, SOURCE, __version__
+from .callsign import CallsignWatch, Namer, agent_process_check, describe, plan
 from .classify import Classifier, remove_stale_screens
 from .config import Config
 from .engine import Engine, StopRequested
@@ -47,6 +49,7 @@ log = logging.getLogger("asr")
 
 TAKEOVER_WAIT_S = 15.0       # how long a new reporter waits for an orphaned one
 MAX_DOWN_S = 120.0           # exit if the API stays unreachable this long
+CALLSIGN_JOIN_S = 1.5        # wait this long for the callsign thread at exit
 
 
 # ------------------------------------------------------------------ paths
@@ -482,6 +485,22 @@ def _sleep_interruptibly(seconds: float, stop: StopFlag, sleep: Callable[[float]
         left -= step
 
 
+def presence_check(cfg: Config, herdr: Any) -> Any:
+    """Phantom check for callsigns; off with ``process_check = false``."""
+    return agent_process_check(herdr, cfg.process_names, procs.snapshot) if cfg.process_check else None
+
+
+def start_callsigns(cfg: Config, herdr: Any, stop: Callable[[], bool],
+                    can_mutate: Callable[[], bool]) -> Optional[CallsignWatch]:
+    """Start the callsign watcher thread, unless callsigns are off."""
+    if not (cfg.callsigns and cfg.callsign_codes):
+        return None
+    namer = Namer(herdr, cfg.callsign_codes, can_mutate=can_mutate, present=presence_check(cfg, herdr))
+    watcher = CallsignWatch(namer, herdr, stop=stop)
+    watcher.start()
+    return watcher
+
+
 def run(cfg: Config, herdr: Herdr, paths: Paths, out: Callable[[str], None] = print,
         inspector: Optional[ProcInspector] = None, env: Optional[Dict[str, str]] = None) -> int:
     inspector = inspector or ProcInspector()
@@ -550,6 +569,11 @@ def run(cfg: Config, herdr: Herdr, paths: Paths, out: Callable[[str], None] = pr
     log.info("Agent Screen Reporter %s (pid %d, parent %d) watching %s as source %s (config: %s; %d mapping(s))",
              __version__, os.getpid(), parent, herdr.socket_path, SOURCE, cfg.path or "defaults",
              len(cfg.pane_kinds))
+    # Renames stop with the reporter, on takeover (SIGUSR1) and when orphaned.
+    callsigns = start_callsigns(cfg, herdr, stop=lambda: bool(stop) or watch.orphaned(),
+                                can_mutate=lambda: not stop and not watch.orphaned())
+    if callsigns:
+        log.info("callsigns on: %s", describe(cfg.callsign_codes))
     reason = "error"
     try:
         reason = run_loop(engine, cfg, stop)
@@ -558,8 +582,14 @@ def run(cfg: Config, herdr: Herdr, paths: Paths, out: Callable[[str], None] = pr
             log.info("stopping (%s); registrations left to Herdr and the next reporter",
                      "taken over" if stop.quiet else (stop.reason or "server gone"))
         else:
+            # Releases first: after SIGHUP Herdr allows only about 0.4 s.
             released = engine.shutdown(timeout=stop.release_budget(), fast=True)
             log.info("stopping (%s); released %d registration(s)", stop.reason or reason, released)
+        if callsigns is not None:
+            # Let an in-flight rename finish before a successor can start (the
+            # stop flag already blocks new ones; the thread sees it within one
+            # stream read, about 1 s).
+            callsigns.join(CALLSIGN_JOIN_S)
         if read_json(paths.reporter_json).get("pid") == os.getpid():
             remove(paths.reporter_json)
         lock.release()
@@ -653,6 +683,7 @@ def status(cfg: Config, herdr: Any, paths: Paths, out: Callable[[str], None] = p
         out(f"  mapping     : {pane_id} = {kind}")
     for w in cfg.warnings:
         out(f"  warning     : {w}")
+    out(f"callsigns     : {'on (' + describe(cfg.callsign_codes) + ')' if cfg.callsigns else 'off'}")
     out(f"registrations : {len(owned)} owned by source {SOURCE}")
     for entry in owned.values():
         out(f"  {entry.get('pane_id')}: {entry.get('kind')} {entry.get('state')}")
@@ -671,4 +702,15 @@ def scan(cfg: Config, herdr: Herdr, out: Callable[[str], None] = print) -> int:
         action = {"report": "would-rep"}.get(d.action, d.action)
         out(f"{d.pane_id:<12} {d.kind or '-':<9} {d.reason or '-':<8} {d.process:<8} {action:<9} "
             f"{d.state or '-':<8} {d.rule or d.note}")
+    if cfg.callsigns and cfg.callsign_codes:
+        present = presence_check(cfg, herdr)
+        agents = herdr.list_agents()
+        phantoms = {pane_id for pane_id, kind, _ in plan(agents, cfg.callsign_codes)
+                    if present is not None and present(pane_id, kind) is False}
+        names = plan(agents, cfg.callsign_codes, skip=phantoms)
+        out(f"callsigns: {len(names)} unnamed agent(s) would be named")
+        for pane_id, kind, name in names:
+            out(f"  {pane_id:<12} {kind:<9} -> {name}")
+        for pane_id, kind in sorted((a["pane_id"], a["agent"]) for a in agents if a.get("pane_id") in phantoms):
+            out(f"  {pane_id:<12} {kind:<9} skipped: no {kind} process in the pane (phantom)")
     return 0

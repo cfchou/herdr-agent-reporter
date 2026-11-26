@@ -10,12 +10,16 @@ Registration rules the fake reproduces (verified with an isolated server):
 * a release only clears the registration if source and label match;
   otherwise it is a silent no-op; like a report it is ignored when its seq is
   not above the source's previous one.
+
+Agent names (also measured): unique among live agents; a release clears the
+name; a name belongs to the occupant, so another kind in the pane has none.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -57,6 +61,10 @@ class FakeHerdr:
         self.process_info_failures = 0     # next N process_info calls raise HerdrError
         self.read_failures = set()         # pane ids whose read_detection raises
         self.unsendable = set()            # pane ids release_many_api cannot send
+        self.names: Dict[str, Tuple[str, str]] = {}   # pane id -> (kind, name)
+        self.reserved_names = set()        # taken without a live agent (pending `agent start <name>`)
+        self.events: List[dict] = []       # messages the next subscription stream delivers
+        self.subscribe_error: Optional[HerdrError] = None
 
     # -- setup helpers
     def add(self, pane: FakePane) -> FakePane:
@@ -165,6 +173,7 @@ class FakeHerdr:
         reg = self.regs.get(pane_id)
         if reg and reg["source"] == source and reg["agent"] == agent:
             del self.regs[pane_id]
+            self.names.pop(pane_id, None)
 
     def release_many_api(self, releases, wait_s):
         sent = []
@@ -177,10 +186,90 @@ class FakeHerdr:
             sent.append(r["pane_id"])
         return sent, len(sent)
 
+    # -- agents and names
+    def _agent(self, pane_id: str) -> Optional[dict]:
+        if pane_id not in self.panes:
+            return None
+        v = self.view(pane_id)
+        if not v.agent:
+            return None
+        kind, name = self.names.get(pane_id, (None, None))
+        return {"pane_id": pane_id, "agent": v.agent, "name": name if kind == v.agent else None,
+                "agent_status": v.agent_status}
+
+    def list_agents(self) -> List[dict]:
+        self._check()
+        self.calls.append(("list_agents",))
+        return [a for a in (self._agent(p) for p in list(self.panes)) if a]
+
+    def get_agent(self, target: str) -> Optional[dict]:
+        self._check()
+        return self._agent(target)
+
+    def rename_agent(self, target: str, name: str) -> dict:
+        self._check()
+        self.calls.append(("rename", target, name))
+        agent = self._agent(target)
+        if agent is None:
+            raise HerdrError("agent_not_found", target)
+        live = {a["name"] for a in self.list_agents() if a["pane_id"] != target and a["name"]}
+        self.calls.pop()  # list_agents above is internal
+        if name in live or name in self.reserved_names:
+            raise HerdrError("agent_name_taken", name)
+        self.names[target] = (agent["agent"], name)
+        return dict(agent, name=name)
+
+    def subscribe(self, subscriptions, read_timeout=1.0) -> "FakeStream":
+        self._check()
+        if self.subscribe_error:
+            raise self.subscribe_error
+        self.calls.append(("subscribe", tuple(s["type"] for s in subscriptions)))
+        return FakeStream(self)
+
     # -- assertions
     def mutations(self, kind: Optional[str] = None) -> List[tuple]:
         names = ("report", "release") if kind is None else (kind,)
         return [c for c in self.calls if c[0] in names]
+
+
+class FakeStream:
+    """Delivers ``FakeHerdr.events`` in order (a callable is called when its
+    turn comes and delivers what it returns; "CLOSE" closes the stream), then
+    nothing (None) until the fake goes down."""
+
+    def __init__(self, herdr: FakeHerdr) -> None:
+        self.herdr = herdr
+        self.closed = False
+
+    def next(self, timeout=None):
+        if self.herdr.down or self.closed:
+            raise HerdrUnavailable("fake: event stream closed")
+        if self.herdr.events:
+            msg = self.herdr.events.pop(0)
+            if callable(msg):  # a step that changes the fake, then returns the event
+                msg = msg()
+            if msg == "CLOSE":
+                raise HerdrUnavailable("fake: event stream closed")
+            return msg
+        time.sleep(0.001)
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def detected(pane_id: str, agent: Optional[str], released: bool = False) -> dict:
+    data = {"type": "pane_agent_detected", "pane_id": pane_id, "workspace_id": pane_id.split(":")[0],
+            "agent": agent}
+    if released:
+        data["released"] = True
+    return {"event": "pane_agent_detected", "data": data}
 
 
 class FakeClassifier:

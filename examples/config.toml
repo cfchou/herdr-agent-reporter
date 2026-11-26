@@ -17,6 +17,7 @@ label_matching = true
 # Look for the agent's process under the pane's process tree (through pty
 # proxies such as `atuin pty-proxy`). A title alone does not claim a pane when
 # no such process runs, and the registration is released when it exits.
+# Callsigns use the same check to skip phantom agents (no process).
 process_check = true
 process_check_interval_ms = 3000
 
@@ -32,6 +33,11 @@ release_after_polls = 2
 startup_timeout_s = 30
 
 log_level = "info"             # debug | info | warning | error
+
+# Give every unnamed live agent a callsign <code><n> (oc1, cl2, ...) as soon
+# as Herdr reports it, whatever registered it. Named agents keep their name.
+# Codes are in [callsign_codes] below.
+callsigns = true
 
 # Optional explicit pane-id -> kind mappings; they win over title and label.
 # Kinds: opencode, claude, codex, grok, agy, or "unknown" (registered with
@@ -49,3 +55,13 @@ claude = ["claude", "claude-code"]
 codex = ["codex"]
 grok = ["grok"]
 agy = ["agy", "antigravity"]
+
+# Optional callsign codes per kind (defaults shown). Any Herdr agent kind can
+# be added; "" leaves a kind unnamed. A code is a lowercase letter, then
+# letters, digits, '-' or '_' (at most 28 characters).
+[callsign_codes]
+opencode = "oc"
+codex = "cx"
+claude = "cl"
+grok = "gk"
+agy = "ag"
