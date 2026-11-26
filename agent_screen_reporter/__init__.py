@@ -14,7 +14,7 @@ live agent a callsign such as ``oc1`` as soon as Herdr reports it.
 Standard library only; compatible with Python 3.9+.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 PLUGIN_ID = "local.agent-screen-reporter"
 SOURCE = "agent-screen-reporter"

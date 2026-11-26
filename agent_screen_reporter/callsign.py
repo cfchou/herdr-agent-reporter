@@ -1,11 +1,11 @@
-"""Callsigns: short agent names such as ``oc1`` or ``cl2``.
+"""Callsigns: short agent names such as ``oc1`` or ``cc2``.
 
 A callsign is ``<code><n>``: the code of the agent's kind, and the smallest
 positive integer no live agent uses with that code. Every unnamed live agent
 gets one as soon as Herdr reports it, whatever registered it (native
 detection, a hook, this reporter, another plugin). A named agent keeps its
-name, callsign or not. This is the rule of the herdr-callsign skill's
-``name-all.sh``, so the two can run side by side.
+name, callsign or not. The numbering rule comes from the herdr-callsign
+skill's ``name-all.sh``; Claude's code here is ``cc`` (the skill used ``cl``).
 
 Speed: a watcher thread holds one ``events.subscribe`` connection and runs a
 naming pass on each ``pane.agent_detected`` event (and once after each
@@ -44,7 +44,7 @@ log = logging.getLogger("asr")
 DEFAULT_CODES: Dict[str, str] = {
     "opencode": "oc",
     "codex": "cx",
-    "claude": "cl",
+    "claude": "cc",
     "grok": "gk",
     "agy": "ag",
 }

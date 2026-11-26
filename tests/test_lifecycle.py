@@ -469,7 +469,7 @@ class CallsignLifecycleTests(Base):
 
     def test_status_shows_callsigns(self):
         lifecycle.status(self.cfg, self.h, self.paths, out=self.out.append, inspector=self.insp)
-        self.assertIn("callsigns     : on (agy ag, claude cl, codex cx, grok gk, opencode oc)", self.out)
+        self.assertIn("callsigns     : on (agy ag, claude cc, codex cx, grok gk, opencode oc)", self.out)
         self.cfg.callsigns = False
         self.out.clear()
         lifecycle.status(self.cfg, self.h, self.paths, out=self.out.append, inspector=self.insp)
@@ -481,14 +481,14 @@ class CallsignLifecycleTests(Base):
         self.h.add(FakePane("w1:p2", "t2", native="claude", shell_pid=200, foreground=[["claude"]]))
         with mock.patch.object(lifecycle.procs, "snapshot", return_value=table((100, 1, "-zsh"))):
             lifecycle.scan(self.cfg, self.h, out=self.out.append)
-        self.assertIn("  w1:p2        claude    -> cl1", self.out)
+        self.assertIn("  w1:p2        claude    -> cc1", self.out)
         self.assertIn("  w1:p1        claude    skipped: no claude process in the pane (phantom)", self.out)
 
     def test_scan_lists_callsigns_without_renaming(self):
         from tests.fakes import FakePane
         self.h.add(FakePane("w1:p1", "t1", native="claude"))
         lifecycle.scan(self.cfg, self.h, out=self.out.append)
-        self.assertIn("  w1:p1        claude    -> cl1", self.out)
+        self.assertIn("  w1:p1        claude    -> cc1", self.out)
         self.assertNotIn("rename", [c[0] for c in self.h.calls])
 
 

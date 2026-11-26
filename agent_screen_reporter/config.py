@@ -42,7 +42,7 @@ class Config:
     release_after_polls: int = 2
     # How long the reporter waits for the Herdr API at start (seconds).
     startup_timeout_s: int = 30
-    # Name every unnamed live agent <code><n> (oc1, cl2, ...) as soon as
+    # Name every unnamed live agent <code><n> (oc1, cc2, ...) as soon as
     # Herdr reports it; kind -> code.
     callsigns: bool = True
     callsign_codes: Dict[str, str] = field(default_factory=lambda: dict(DEFAULT_CODES))

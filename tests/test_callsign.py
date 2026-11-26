@@ -22,9 +22,9 @@ class PlanTests(unittest.TestCase):
 
     def test_smallest_free_number_per_code(self):
         agents = [a("w1:p1", "opencode"), a("w1:p2", "opencode", "oc1"), a("w1:p3", "claude"),
-                  a("w1:p4", "claude", "cl2"), a("w1:p5", "opencode"), a("w1:p6", "agy")]
+                  a("w1:p4", "claude", "cc2"), a("w1:p5", "opencode"), a("w1:p6", "agy")]
         self.assertEqual(plan(agents, DEFAULT_CODES), [
-            ("w1:p1", "opencode", "oc2"), ("w1:p3", "claude", "cl1"),
+            ("w1:p1", "opencode", "oc2"), ("w1:p3", "claude", "cc1"),
             ("w1:p5", "opencode", "oc3"), ("w1:p6", "agy", "ag1")])
 
     def test_named_agents_and_unknown_kinds_stay(self):
@@ -70,8 +70,8 @@ class NamerTests(unittest.TestCase):
         with self.assertLogs("asr", logging.INFO) as logs:
             done = self.namer.name_all()
         self.assertEqual(done, [("w1:p1", "opencode", "oc1"), ("w1:p2", "codex", "cx1"),
-                                ("w1:p3", "claude", "cl1")])
-        self.assertEqual(self.names(), {"w1:p1": "oc1", "w1:p2": "cx1", "w1:p3": "cl1"})
+                                ("w1:p3", "claude", "cc1")])
+        self.assertEqual(self.names(), {"w1:p1": "oc1", "w1:p2": "cx1", "w1:p3": "cc1"})
         self.assertIn("callsign: w1:p1 opencode named oc1", "\n".join(logs.output))
         self.assertEqual(self.namer.name_all(), [])                     # nothing left: no renames
         self.assertEqual([c for c in self.h.calls if c[0] == "rename"][3:], [])
@@ -108,7 +108,7 @@ class NamerTests(unittest.TestCase):
         renames = [c for c in self.h.calls if c[0] == "rename"]
         self.assertEqual(renames, [("rename", "w1:p1", "oc1"), ("rename", "w1:p1", "oc2"),
                                    ("rename", "w1:p1", "oc3"), ("rename", "w1:p2", "cx1"),
-                                   ("rename", "w1:p3", "cl1")])
+                                   ("rename", "w1:p3", "cc1")])
         self.assertEqual(self.namer.deferred, {"w1:p1"})
         self.assertTrue(self.namer.pending())
         self.h.reserved_names.clear()
@@ -246,7 +246,7 @@ class PhantomTests(unittest.TestCase):
         self.procs = table((100, 1, "-zsh"), (101, 100, "claude"), (200, 1, "atuin"), (300, 1, "claude"))
         namer.name_all()                                            # at once, no clock change
         self.assertNotIn("w1:p1", namer.phantoms)
-        self.assertEqual(self.names()["w1:p1"], "cl3")
+        self.assertEqual(self.names()["w1:p1"], "cc3")
 
     def test_unknown_when_it_cannot_be_checked(self):
         self.h.process_info_failures = 1
@@ -265,7 +265,7 @@ class PhantomTests(unittest.TestCase):
         namer = Namer(self.h, DEFAULT_CODES, present=self.present)
         with self.assertLogs("asr", logging.INFO) as logs:
             namer.name_all()
-        self.assertEqual(self.names(), {"w1:p1": None, "w1:p2": "cl1", "w1:p3": "cl2"})
+        self.assertEqual(self.names(), {"w1:p1": None, "w1:p2": "cc1", "w1:p3": "cc2"})
         self.assertIn("w1:p1 claude not named: no claude process", "\n".join(logs.output))
         self.assertEqual(namer.phantoms, {"w1:p1": "claude"})
         with self.assertNoLogs("asr", logging.INFO) if hasattr(self, "assertNoLogs") else _quiet():
@@ -276,7 +276,7 @@ class PhantomTests(unittest.TestCase):
         namer.name_all()
         self.procs = table((100, 1, "-zsh"), (101, 100, "claude"), (200, 1, "atuin"), (300, 1, "claude"))
         namer.name_all()
-        self.assertEqual(self.names()["w1:p1"], "cl3")
+        self.assertEqual(self.names()["w1:p1"], "cc3")
         self.assertEqual(namer.phantoms, {})
 
     def test_closed_phantom_pane_is_forgotten(self):
@@ -289,7 +289,7 @@ class PhantomTests(unittest.TestCase):
     def test_failed_check_does_not_block_the_name(self):
         namer = Namer(self.h, DEFAULT_CODES, present=lambda pane, kind: None)
         namer.name_all()
-        self.assertEqual(self.names()["w1:p1"], "cl1")
+        self.assertEqual(self.names()["w1:p1"], "cc1")
 
     def test_watcher_rechecks_phantoms_while_idle(self):
         namer = Namer(self.h, DEFAULT_CODES, present=self.present)
@@ -332,7 +332,7 @@ class PhantomTests(unittest.TestCase):
 
         with self.assertLogs("asr", logging.WARNING):
             CallsignWatch(namer, self.h, stop=stop, sleep=lambda s: None, clock=self.clock, recheck_s=30).run()
-        self.assertEqual(self.names(), {"w1:p2": "cl1", "w1:p3": "cl2"})
+        self.assertEqual(self.names(), {"w1:p2": "cc1", "w1:p3": "cc2"})
 
     def test_no_idle_passes_without_phantoms(self):
         del self.h.panes["w1:p1"]

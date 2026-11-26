@@ -14,7 +14,7 @@ lifecycle rules of its own. Supported kinds: `opencode`, `claude`, `codex`,
 `grok`, `agy`. States: `idle`, `working`, `blocked`, `unknown`.
 
 It also gives every unnamed agent a short name, a **callsign** such as `oc1`
-or `cl2`, as soon as Herdr reports the agent (see [Callsigns](#callsigns)).
+or `cc2`, as soon as Herdr reports the agent (see [Callsigns](#callsigns)).
 
 It runs **headless**: no pane, no tab. The `[[startup]]` command itself is the
 reporter, a child process of the Herdr server.
@@ -104,11 +104,11 @@ found. Screen contents are never logged.
 ## Callsigns
 
 Every unnamed live agent gets the name `<code><n>`. The code comes from the
-agent's kind: `opencode` oc, `codex` cx, `claude` cl, `grok` gk, `agy` ag.
+agent's kind: `opencode` oc, `codex` cx, `claude` cc, `grok` gk, `agy` ag.
 `n` is the smallest positive number that no live agent uses with that code.
-With `oc1` and `oc3` live, the next OpenCode agent becomes `oc2`. This is the
-rule of the herdr-callsign skill (`name-all.sh`), so both can run side by
-side.
+With `oc1` and `oc3` live, the next OpenCode agent becomes `oc2`. The
+numbering rule comes from the herdr-callsign skill (`name-all.sh`); Claude's
+code here is `cc` (the skill used `cl`).
 
 - **Which agents**: all of them, whatever registered them: Herdr's own
   detection, hook integrations, this reporter, other plugins.
@@ -133,10 +133,6 @@ side.
   number. After 3 taken names for one pane, that pane is tried again 30 s
   later; the other panes are still named. A pane whose rename failed for
   another reason waits 60 s.
-- **With the herdr-callsign skill**: both use the same rule, so they never
-  fight over a name. The skill's `name-all.sh` has no phantom check and uses
-  the built-in codes only: when it runs, it names phantoms too, and custom
-  `[callsign_codes]` apply only to agents the plugin names first.
 - Herdr clears a name when the agent exits or its registration is released;
   the next agent gets the lowest free number again. Names survive state
   updates and a live handoff (observed on 0.9.5).

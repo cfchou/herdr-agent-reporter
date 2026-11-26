@@ -1,8 +1,8 @@
 id = "local.agent-screen-reporter"
 name = "Agent Screen Reporter"
-version = "0.3.0"
+version = "0.3.1"
 min_herdr_version = "0.9.5"
-description = "Headless, screen-based lifecycle reporting for agents Herdr cannot see behind wrappers (pty proxies, subprocess launchers), classified with Herdr's installed detection manifests. Also names new agents with callsigns (oc1, cl2, ...)."
+description = "Headless, screen-based lifecycle reporting for agents Herdr cannot see behind wrappers (pty proxies, subprocess launchers), classified with Herdr's installed detection manifests. Also names new agents with callsigns (oc1, cc2, ...)."
 platforms = ["macos", "linux"]
 
 # The reporter itself, headless: this command keeps running as a child of the

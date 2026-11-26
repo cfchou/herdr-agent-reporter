@@ -34,7 +34,7 @@ startup_timeout_s = 30
 
 log_level = "info"             # debug | info | warning | error
 
-# Give every unnamed live agent a callsign <code><n> (oc1, cl2, ...) as soon
+# Give every unnamed live agent a callsign <code><n> (oc1, cc2, ...) as soon
 # as Herdr reports it, whatever registered it. Named agents keep their name.
 # Codes are in [callsign_codes] below.
 callsigns = true
@@ -62,6 +62,6 @@ agy = ["agy", "antigravity"]
 [callsign_codes]
 opencode = "oc"
 codex = "cx"
-claude = "cl"
+claude = "cc"
 grok = "gk"
 agy = "ag"
