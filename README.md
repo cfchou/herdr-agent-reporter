@@ -1,20 +1,25 @@
 # Agent Screen Reporter (Herdr plugin)
 
-`local.agent-screen-reporter` reports the lifecycle state of coding agents that
-Herdr cannot see by itself. Herdr recognises an agent by the pane's foreground
-process. When the agent runs behind a wrapper (for example `atuin pty-proxy`,
-which owns the pane and runs the shell and agent in its own pty), the
-foreground process is the wrapper and the sidebar shows no agent.
+`local.agent-screen-reporter` solves two problems in Herdr:
 
-The reporter reads each pane's detection screen, classifies it with Herdr's
-**installed** detection manifests (`herdr agent explain --file … --agent …`),
-and publishes the result with
-`herdr pane report-agent --source agent-screen-reporter`. It contains no
-lifecycle rules of its own. Supported kinds: `opencode`, `claude`, `codex`,
-`grok`, `agy`. States: `idle`, `working`, `blocked`, `unknown`.
+1. **Detecting and reporting wrapped coding agents that Herdr cannot see on its
+   own.** Herdr recognises an agent by the pane's foreground process. When an
+   agent runs behind a wrapper (for example `atuin pty-proxy`, which owns the
+   pane and runs the shell and agent in its own pty), the foreground process is
+   the wrapper and the sidebar shows no agent. This reporter discovers wrapped
+   agents, reads each pane's detection screen, classifies it with Herdr's
+   **installed** detection manifests (`herdr agent explain --file … --agent …`),
+   and publishes the result with
+   `herdr pane report-agent --source agent-screen-reporter`. It contains no
+   lifecycle rules of its own. Supported kinds: `opencode`, `claude`, `codex`,
+   `grok`, `agy`. States: `idle`, `working`, `blocked`, `unknown`.
 
-It also gives every unnamed agent a short name, a **callsign** such as `oc1`
-or `cc2`, as soon as Herdr reports the agent (see [Callsigns](#callsigns)).
+2. **Automatically assigning short callsigns to unnamed live agents.** As soon
+   as Herdr reports any unnamed live agent (whether detected natively by Herdr,
+   via hooks, by this reporter, or by another plugin), the reporter gives it the
+   lowest unused `<code><n>` **callsign** such as `oc1` or `cc2`, while
+   preserving custom names and skipping phantom sessions (see
+   [Callsigns](#callsigns)).
 
 It runs **headless**: no pane, no tab. The `[[startup]]` command itself is the
 reporter, a child process of the Herdr server.
