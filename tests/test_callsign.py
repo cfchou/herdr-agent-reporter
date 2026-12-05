@@ -40,6 +40,18 @@ class PlanTests(unittest.TestCase):
                          [("w1:p1", "opencode", "oc4")])
         self.assertEqual(last, {"oc": 3, "bad": "x", "zero": 0, "bool": True})  # not mutated
 
+    def test_a_number_that_cannot_fit_a_name_is_ignored(self):
+        huge = "oc" + "9" * 30                       # 32 chars; oc<huge+1> would not fit
+        agents = [a("w1:p1", "opencode", huge), a("w1:p2", "opencode")]
+        last = {}
+        self.assertEqual(plan(agents, DEFAULT_CODES, last_numbers=last),
+                         [("w1:p2", "opencode", "oc1")])
+        self.assertEqual(last, {})
+
+    def test_unicode_digits_do_not_count(self):
+        agents = [a("w1:p1", "opencode", "oc٩"), a("w1:p2", "opencode")]  # ARABIC-INDIC 9
+        self.assertEqual(plan(agents, DEFAULT_CODES), [("w1:p2", "opencode", "oc1")])
+
     def test_overlapping_code_prefixes(self):
         codes = {"claude": "cc", "custom": "c"}
         agents = [a("w1:p1", "claude", "cc5"), a("w1:p2", "custom"), a("w1:p3", "claude")]

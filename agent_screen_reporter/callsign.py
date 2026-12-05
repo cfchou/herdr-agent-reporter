@@ -53,6 +53,7 @@ DEFAULT_CODES: Dict[str, str] = {
 }
 
 # Herdr agent names: [a-z][a-z0-9_-]{0,31}. Leave room for the number.
+MAX_NAME_LEN = 32
 CODE_RE = re.compile(r"[a-z][a-z0-9_-]{0,27}")
 KIND_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
@@ -73,11 +74,14 @@ def _observe_used(codes: Dict[str, str], names: Iterable[str], high: Dict[str, i
             if not name.startswith(code):
                 continue
             rest = name[len(code):]
-            if rest.isdigit():
-                n = int(rest)
-                if n > high.get(code, 0):
-                    high[code] = n
-                    changed = True
+            if not (rest.isascii() and rest.isdigit()):
+                continue
+            n = int(rest)
+            if len(f"{code}{n + 1}") > MAX_NAME_LEN:
+                continue  # counting past n would not fit a Herdr name
+            if n > high.get(code, 0):
+                high[code] = n
+                changed = True
     return changed
 
 
