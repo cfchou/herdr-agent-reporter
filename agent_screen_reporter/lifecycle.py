@@ -89,6 +89,10 @@ class Paths:
         return self._p(f"seq-{self.key}.json")
 
     @property
+    def callsigns_json(self) -> str:
+        return self._p(f"callsigns-{self.key}.json")
+
+    @property
     def screen_prefix(self) -> str:
         return f"screen-{self.key}-"
 
@@ -189,6 +193,21 @@ def save_seq(paths: Paths, seq: int) -> None:
         write_json(paths.seq_json, {"last_seq": seq})
     except OSError:
         pass
+
+
+def load_callsign_numbers(paths: Paths) -> Dict[str, int]:
+    raw = read_json(paths.callsigns_json).get("last_numbers")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items()
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0}
+
+
+def save_callsign_numbers(paths: Paths, numbers: Dict[str, int]) -> None:
+    try:
+        write_json(paths.callsigns_json, {"last_numbers": dict(numbers)})
+    except OSError as exc:
+        log.warning("callsigns: could not save last numbers to %s: %s", paths.callsigns_json, exc)
 
 
 def _int(value: Any) -> Optional[int]:
@@ -491,11 +510,13 @@ def presence_check(cfg: Config, herdr: Any) -> Any:
 
 
 def start_callsigns(cfg: Config, herdr: Any, stop: Callable[[], bool],
-                    can_mutate: Callable[[], bool]) -> Optional[CallsignWatch]:
+                    can_mutate: Callable[[], bool], paths: Optional[Paths] = None) -> Optional[CallsignWatch]:
     """Start the callsign watcher thread, unless callsigns are off."""
     if not (cfg.callsigns and cfg.callsign_codes):
         return None
-    namer = Namer(herdr, cfg.callsign_codes, can_mutate=can_mutate, present=presence_check(cfg, herdr))
+    namer = Namer(herdr, cfg.callsign_codes, can_mutate=can_mutate, present=presence_check(cfg, herdr),
+                  last_numbers=load_callsign_numbers(paths) if paths is not None else None,
+                  on_numbers=(lambda nums: save_callsign_numbers(paths, nums)) if paths is not None else None)
     watcher = CallsignWatch(namer, herdr, stop=stop)
     watcher.start()
     return watcher
@@ -571,7 +592,7 @@ def run(cfg: Config, herdr: Herdr, paths: Paths, out: Callable[[str], None] = pr
              len(cfg.pane_kinds))
     # Renames stop with the reporter, on takeover (SIGUSR1) and when orphaned.
     callsigns = start_callsigns(cfg, herdr, stop=lambda: bool(stop) or watch.orphaned(),
-                                can_mutate=lambda: not stop and not watch.orphaned())
+                                can_mutate=lambda: not stop and not watch.orphaned(), paths=paths)
     if callsigns:
         log.info("callsigns on: %s", describe(cfg.callsign_codes))
     reason = "error"
@@ -691,7 +712,8 @@ def status(cfg: Config, herdr: Any, paths: Paths, out: Callable[[str], None] = p
     return 0
 
 
-def scan(cfg: Config, herdr: Herdr, out: Callable[[str], None] = print) -> int:
+def scan(cfg: Config, herdr: Herdr, out: Callable[[str], None] = print,
+         paths: Optional[Paths] = None) -> int:
     """One read-only pass: show what the reporter would do. Never reports."""
     cfg.claim_after_polls = 1
     classifier = Classifier(lambda path, kind: herdr.explain_file(path, kind, timeout=10), None)
@@ -705,9 +727,11 @@ def scan(cfg: Config, herdr: Herdr, out: Callable[[str], None] = print) -> int:
     if cfg.callsigns and cfg.callsign_codes:
         present = presence_check(cfg, herdr)
         agents = herdr.list_agents()
-        phantoms = {pane_id for pane_id, kind, _ in plan(agents, cfg.callsign_codes)
+        last_numbers = load_callsign_numbers(paths) if paths is not None else None
+        phantoms = {pane_id for pane_id, kind, _ in plan(agents, cfg.callsign_codes,
+                                                        last_numbers=last_numbers)
                     if present is not None and present(pane_id, kind) is False}
-        names = plan(agents, cfg.callsign_codes, skip=phantoms)
+        names = plan(agents, cfg.callsign_codes, skip=phantoms, last_numbers=last_numbers)
         out(f"callsigns: {len(names)} unnamed agent(s) would be named")
         for pane_id, kind, name in names:
             out(f"  {pane_id:<12} {kind:<9} -> {name}")

@@ -20,12 +20,31 @@ def a(pane, kind, name=None):
 class PlanTests(unittest.TestCase):
     """The rule of the herdr-callsign skill's name-all.sh."""
 
-    def test_smallest_free_number_per_code(self):
+    def test_monotonic_number_per_code(self):
         agents = [a("w1:p1", "opencode"), a("w1:p2", "opencode", "oc1"), a("w1:p3", "claude"),
-                  a("w1:p4", "claude", "cc2"), a("w1:p5", "opencode"), a("w1:p6", "agy")]
+                  a("w1:p4", "claude", "cc2"), a("w1:p5", "opencode"), a("w1:p6", "agy"),
+                  a("w1:p7", "devin")]
         self.assertEqual(plan(agents, DEFAULT_CODES), [
-            ("w1:p1", "opencode", "oc2"), ("w1:p3", "claude", "cc1"),
+            ("w1:p1", "opencode", "oc2"), ("w1:p3", "claude", "cc3"),
             ("w1:p5", "opencode", "oc3"), ("w1:p6", "agy", "ag1")])
+
+    def test_gaps_are_not_filled(self):
+        agents = [a("w1:p1", "opencode", "oc1"), a("w1:p2", "opencode", "oc3"),
+                  a("w1:p3", "opencode")]
+        self.assertEqual(plan(agents, DEFAULT_CODES), [("w1:p3", "opencode", "oc4")])
+
+    def test_last_numbers_are_the_floor(self):
+        last = {"oc": 3, "bad": "x", "zero": 0, "bool": True}
+        agents = [a("w1:p1", "opencode")]
+        self.assertEqual(plan(agents, DEFAULT_CODES, last_numbers=last),
+                         [("w1:p1", "opencode", "oc4")])
+        self.assertEqual(last, {"oc": 3, "bad": "x", "zero": 0, "bool": True})  # not mutated
+
+    def test_overlapping_code_prefixes(self):
+        codes = {"claude": "cc", "custom": "c"}
+        agents = [a("w1:p1", "claude", "cc5"), a("w1:p2", "custom"), a("w1:p3", "claude")]
+        self.assertEqual(plan(agents, codes),
+                         [("w1:p2", "custom", "c1"), ("w1:p3", "claude", "cc6")])
 
     def test_named_agents_and_unknown_kinds_stay(self):
         agents = [a("w1:p1", "codex", "reviewer"), a("w1:p2", "unknown"), a("w1:p3", "pi"),
@@ -102,7 +121,17 @@ class NamerTests(unittest.TestCase):
 
     def test_three_taken_names_defer_that_pane_only(self):
         # Review finding 4: the other panes are still named in the same pass.
-        self.h.reserved_names.update({"oc1", "oc2", "oc3", "oc4"})
+        # Every oc<n> the pass offers comes back "taken" (e.g. by names that
+        # were pending elsewhere and never showed as live).
+        real = self.h.rename_agent
+
+        def rename(target, name):
+            if target == "w1:p1":
+                self.h.calls.append(("rename", target, name))          # as FakeHerdr records it
+                raise HerdrError("agent_name_taken", name)
+            return real(target, name)
+
+        self.h.rename_agent = rename
         with self.assertLogs("asr", logging.WARNING):
             self.namer.name_all()
         renames = [c for c in self.h.calls if c[0] == "rename"]
@@ -111,9 +140,9 @@ class NamerTests(unittest.TestCase):
                                    ("rename", "w1:p3", "cc1")])
         self.assertEqual(self.namer.deferred, {"w1:p1"})
         self.assertTrue(self.namer.pending())
-        self.h.reserved_names.clear()
+        self.h.rename_agent = real
         self.namer.name_all()                                            # tried again later
-        self.assertEqual(self.names()["w1:p1"], "oc1")
+        self.assertEqual(self.names()["w1:p1"], "oc1")                   # taken names were never spent
         self.assertFalse(self.namer.pending())
 
     def test_last_check_is_right_before_the_rename(self):
@@ -193,13 +222,56 @@ class NamerTests(unittest.TestCase):
         self.assertEqual(self.names(), {"w1:p1": None, "w1:p2": None, "w1:p3": "c1"})
         self.assertEqual(Namer(self.h, {}).name_all(), [])
 
-    def test_release_clears_the_name_and_a_reclaim_gets_it_back(self):
+    def test_release_clears_the_name_but_the_number_stays_spent(self):
         self.namer.name_all()
         self.h.release_agent("w1:p2", SOURCE, "codex", 2)
         self.assertNotIn("w1:p2", self.names())
         self.h.report_agent("w1:p2", SOURCE, "codex", "working", 3)
         self.namer.name_all()
-        self.assertEqual(self.names()["w1:p2"], "cx1")
+        self.assertEqual(self.names()["w1:p2"], "cx2")                 # cx1 is never reused
+
+    def test_monotonic_after_an_agent_exits(self):
+        self.namer.name_all()                                          # w1:p2 -> cx1
+        self.h.release_agent("w1:p2", SOURCE, "codex", 2)              # the agent exits
+        self.assertNotIn("w1:p2", self.names())
+        self.h.report_agent("w1:p2", SOURCE, "codex", "working", 3)    # a new one registers
+        self.namer.name_all()
+        self.assertEqual(self.names()["w1:p2"], "cx2")                 # cx1 is never reused
+
+    def test_preexisting_live_names_raise_the_mark(self):
+        self.h.names["w1:p3"] = ("claude", "cc3")                      # named by another tool
+        self.namer.name_all()                                          # observes cc3 live
+        self.h.names.pop("w1:p3", None)                                # the agent exits
+        self.namer.name_all()                                          # w1:p3 is claude again, unnamed
+        self.assertEqual(self.names()["w1:p3"], "cc4")
+
+    def test_on_numbers_persists_the_high_water_mark(self):
+        saved = []
+        namer = Namer(self.h, DEFAULT_CODES, clock=self.clock, on_numbers=saved.append)
+        namer.name_all()                                               # one save per rename
+        self.assertEqual(saved[-1], {"oc": 1, "cx": 1, "cc": 1})
+        self.h.release_agent("w1:p2", SOURCE, "codex", 2)
+        self.h.report_agent("w1:p2", SOURCE, "codex", "working", 3)    # unnamed codex again
+        real = self.h.rename_agent
+
+        def fail(target, name):
+            if target == "w1:p2":
+                raise HerdrError("internal_error", "x")
+            return real(target, name)
+
+        self.h.rename_agent = fail
+        with self.assertLogs("asr", logging.WARNING):
+            namer.name_all()                                           # failed rename spends no number
+        self.assertEqual(len(saved), 3)
+        self.assertEqual(namer.last_numbers.get("cx"), 1)
+        self.h.rename_agent = real
+        self.clock.tick(61)                                            # out of rename cooldown
+        namer.name_all()
+        self.assertEqual(saved[-1]["cx"], 2)
+        namer2 = Namer(self.h, DEFAULT_CODES, last_numbers=saved[-1])  # restart from the file
+        self.h.names.pop("w1:p2", None)                                # w1:p2 unnamed again
+        namer2.name_all()
+        self.assertEqual(self.names()["w1:p2"], "cx3")                 # continues the high mark
 
 
 class PhantomTests(unittest.TestCase):

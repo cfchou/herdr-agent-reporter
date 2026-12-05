@@ -1,11 +1,14 @@
 """Callsigns: short agent names such as ``oc1`` or ``cc2``.
 
-A callsign is ``<code><n>``: the code of the agent's kind, and the smallest
-positive integer no live agent uses with that code. Every unnamed live agent
-gets one as soon as Herdr reports it, whatever registered it (native
-detection, a hook, this reporter, another plugin). A named agent keeps its
-name, callsign or not. The numbering rule comes from the herdr-callsign
-skill's ``name-all.sh``; Claude's code here is ``cc`` (the skill used ``cl``).
+A callsign is ``<code><n>``: the code of the agent's kind, and a unique,
+monotonically increasing positive integer per code. Numbers are never
+reused: a freed name or a gap does not lower the counter, which is kept per
+server in ``callsigns-<server>.json`` and also advanced from live names, so
+numbers given out by other tools still count. Every unnamed live agent gets
+one as soon as Herdr reports it, whatever registered it (native detection,
+a hook, this reporter, another plugin). A named agent keeps its name,
+callsign or not. Claude's code here is ``cc`` (the herdr-callsign skill's
+``name-all.sh`` used ``cl``).
 
 Speed: a watcher thread holds one ``events.subscribe`` connection and runs a
 naming pass on each ``pane.agent_detected`` event (and once after each
@@ -56,14 +59,44 @@ KIND_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 Rename = Tuple[str, str, str]  # (pane id, kind, callsign)
 
 
+def _observe_used(codes: Dict[str, str], names: Iterable[str], high: Dict[str, int]) -> bool:
+    """Raise ``high`` (code -> highest number seen) from existing callsign
+    names. Returns True when something changed. ``rest.isdigit()`` keeps
+    prefix-overlapping codes apart: for name ``cc5`` and code ``c`` the rest
+    is ``c5``, not digits."""
+    code_set = set(codes.values())
+    changed = False
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        for code in code_set:
+            if not name.startswith(code):
+                continue
+            rest = name[len(code):]
+            if rest.isdigit():
+                n = int(rest)
+                if n > high.get(code, 0):
+                    high[code] = n
+                    changed = True
+    return changed
+
+
 def plan(agents: Iterable[Dict[str, Any]], codes: Dict[str, str], skip: Iterable[str] = (),
-         reserved: Iterable[str] = ()) -> List[Rename]:
+         reserved: Iterable[str] = (), last_numbers: Optional[Dict[str, int]] = None) -> List[Rename]:
     """Callsigns for every unnamed agent whose kind has a code, in list
-    order, never reusing a live name or one in ``reserved``."""
+    order, monotonically increasing per code: the next number is one past
+    the highest seen (live names, ``reserved``, ``last_numbers``), never a
+    reused or gap-filling one."""
     agents = list(agents)
     skip = set(skip)
     used: Set[str] = {a["name"] for a in agents if isinstance(a.get("name"), str) and a["name"]}
     used.update(reserved)
+    high: Dict[str, int] = {}
+    if last_numbers:
+        for k, v in last_numbers.items():
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                high[k] = v
+    _observe_used(codes, used, high)
     out: List[Rename] = []
     for a in agents:
         kind, pane = a.get("agent"), a.get("pane_id")
@@ -72,10 +105,11 @@ def plan(agents: Iterable[Dict[str, Any]], codes: Dict[str, str], skip: Iterable
         code = codes.get(kind)
         if not code:
             continue
-        n = 1
+        n = high.get(code, 0) + 1
         while f"{code}{n}" in used:
             n += 1
         name = f"{code}{n}"
+        high[code] = n
         used.add(name)
         out.append((pane, kind, name))
     return out
@@ -144,13 +178,22 @@ class Namer:
     def __init__(self, herdr: Any, codes: Dict[str, str],
                  can_mutate: Callable[[], bool] = lambda: True,
                  clock: Callable[[], float] = time.monotonic,
-                 present: Optional[PresenceCheck] = None) -> None:
+                 present: Optional[PresenceCheck] = None,
+                 last_numbers: Optional[Dict[str, int]] = None,
+                 on_numbers: Optional[Callable[[Dict[str, int]], None]] = None) -> None:
         self.herdr = herdr
         self.codes = dict(codes)
         self.can_mutate = can_mutate
         self.clock = clock
         self.present = present
         self.lock = threading.Lock()
+        # Highest number handed out per code; the monotonic floor.
+        self.last_numbers: Dict[str, int] = {}
+        if last_numbers:
+            for k, v in last_numbers.items():
+                if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                    self.last_numbers[k] = v
+        self.on_numbers = on_numbers
         self._cooldown: Dict[str, float] = {}
         # Unnamed agents whose process is missing: pane id -> kind.
         self.phantoms: Dict[str, str] = {}
@@ -169,6 +212,10 @@ class Namer:
             return []
         with self.lock:
             return self._pass()
+
+    def _record_numbers(self, changed: bool) -> None:
+        if changed and self.on_numbers is not None:
+            self.on_numbers(dict(self.last_numbers))
 
     def _pass(self) -> List[Rename]:
         now = self.clock()
@@ -189,11 +236,15 @@ class Namer:
             if not self.can_mutate():
                 break
             agents = self.herdr.list_agents()
+            # Numbers other tools gave out still count toward the high mark.
+            live_names = [a["name"] for a in agents
+                          if isinstance(a.get("name"), str) and a["name"]]
+            self._record_numbers(_observe_used(self.codes, live_names, self.last_numbers))
             if first:  # forget phantoms that were named, replaced or closed
                 unnamed = {(a.get("pane_id"), a.get("agent")) for a in agents if not a.get("name")}
                 self.phantoms = {p: k for p, k in self.phantoms.items() if (p, k) in unnamed}
                 first = False
-            steps = plan(agents, self.codes, skip, taken_names)
+            steps = plan(agents, self.codes, skip, taken_names, self.last_numbers)
             if not steps:
                 break
             pane, kind, name = steps[0]
@@ -229,6 +280,7 @@ class Namer:
                     self._cooldown[pane] = now + self.COOLDOWN_S
                     log.warning("callsign: %s: rename to %s failed (%s)", pane, name, exc.code)
                 continue
+            self._record_numbers(_observe_used(self.codes, (name,), self.last_numbers))
             log.info("callsign: %s %s named %s", pane, kind, name)
             self.phantoms.pop(pane, None)
             done.append((pane, kind, name))

@@ -443,6 +443,49 @@ class CallsignLifecycleTests(Base):
         self.assertFalse(watcher.is_alive())
         self.assertEqual(self.h.list_agents()[0]["name"], "oc1")
 
+    def test_callsign_numbers_round_trip(self):
+        self.assertEqual(lifecycle.load_callsign_numbers(self.paths), {})
+        lifecycle.save_callsign_numbers(self.paths, {"oc": 3, "cc": 1})
+        self.assertEqual(lifecycle.load_callsign_numbers(self.paths), {"oc": 3, "cc": 1})
+
+    def test_callsign_numbers_ignore_bad_entries(self):
+        self.assertEqual(lifecycle.load_callsign_numbers(self.paths), {})
+        with open(self.paths.callsigns_json, "w", encoding="utf-8") as fh:
+            fh.write('{"last_numbers": {"oc": 4, "x": "two", "b": true, "z": 0}}')
+        self.assertEqual(lifecycle.load_callsign_numbers(self.paths), {"oc": 4})
+        lifecycle.write_json(self.paths.callsigns_json, {"last_numbers": "not-a-dict"})
+        self.assertEqual(lifecycle.load_callsign_numbers(self.paths), {})
+
+    def test_start_callsigns_loads_and_saves_numbers(self):
+        from tests.fakes import FakePane
+        lifecycle.save_callsign_numbers(self.paths, {"oc": 2})
+        self.h.add(FakePane("w1:p1", "t1", native="opencode"))
+        done = threading.Event()
+
+        def stop():
+            return done.is_set()
+
+        watcher = lifecycle.start_callsigns(self.cfg, self.h, stop=stop, can_mutate=lambda: True,
+                                            paths=self.paths)
+        self.assertIsNotNone(watcher)
+        deadline = time.time() + 5
+        while self.h.list_agents()[0]["name"] is None and time.time() < deadline:
+            time.sleep(0.01)
+        done.set()
+        watcher.join(5)
+        self.assertFalse(watcher.is_alive())
+        self.assertEqual(self.h.list_agents()[0]["name"], "oc3")
+        self.assertEqual(lifecycle.load_callsign_numbers(self.paths)["oc"], 3)
+
+    def test_scan_uses_persisted_numbers_without_writing(self):
+        from tests.fakes import FakePane
+        self.h.add(FakePane("w1:p1", "t1", native="claude"))
+        lifecycle.save_callsign_numbers(self.paths, {"cc": 5})
+        before = lifecycle.read_json(self.paths.callsigns_json)
+        lifecycle.scan(self.cfg, self.h, out=self.out.append, paths=self.paths)
+        self.assertIn("  w1:p1        claude    -> cc6", self.out)
+        self.assertEqual(lifecycle.read_json(self.paths.callsigns_json), before)
+
     def test_run_waits_for_the_callsign_thread_before_freeing_the_lock(self):
         # Review finding 7: no rename may still be in flight when a successor
         # starts; releases come first (SIGHUP leaves about 0.4 s for them).

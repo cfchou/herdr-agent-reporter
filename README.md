@@ -17,7 +17,8 @@
 2. **Automatically assigning short callsigns to unnamed live agents.** As soon
    as Herdr reports any unnamed live agent (whether detected natively by Herdr,
    via hooks, by this reporter, or by another plugin), the reporter gives it the
-   lowest unused `<code><n>` **callsign** such as `oc1` or `cc2`, while
+   unique, monotonically increasing `<code><n>` **callsign** such as `oc1` or
+   `cc2`, while
    preserving custom names and skipping phantom sessions (see
    [Callsigns](#callsigns)).
 
@@ -110,10 +111,14 @@ found. Screen contents are never logged.
 
 Every unnamed live agent gets the name `<code><n>`. The code comes from the
 agent's kind: `opencode` oc, `codex` cx, `claude` cc, `grok` gk, `agy` ag.
-`n` is the smallest positive number that no live agent uses with that code.
-With `oc1` and `oc3` live, the next OpenCode agent becomes `oc2`. The
-numbering rule comes from the herdr-callsign skill (`name-all.sh`); Claude's
-code here is `cc` (the skill used `cl`).
+`n` is a unique, monotonically increasing positive number per code: one past
+the highest number ever handed out for it. The high-water mark is kept per
+server in `callsigns-<server>.json` and is also raised by callsign-shaped
+names other tools gave out. Numbers are never reused, not even when an
+agent exits or a gap opens: with `oc1` and `oc3` live, the next OpenCode
+agent becomes `oc4`, and after `oc1` exits the next one still counts up
+rather than reusing `oc1`. Claude's code here is `cc` (the herdr-callsign
+skill's `name-all.sh` used `cl`).
 
 - **Which agents**: all of them, whatever registered them: Herdr's own
   detection, hook integrations, this reporter, other plugins.
@@ -130,8 +135,8 @@ code here is `cc` (the skill used `cl`).
   in the pane (foreground, then the process tree under a wrapper). A missing
   process means no name; the log says so once, and the pane is checked again
   every 30 s and on each event. A failed lookup does not block the name.
-  For a kind outside the five above, add its executable to `[process_names]`
-  (otherwise the kind name itself is looked for).
+  For a kind whose executable has a different name than the kind itself, add
+  it to `[process_names]` (otherwise the kind name itself is looked for).
   `process_check = false` turns this off. (After a server *restart* Herdr
   instead starts `claude --resume <id>` in such a pane: a real agent, named.)
 - **A taken name** (for example a pending `agent start oc1`) moves to the next
@@ -139,10 +144,21 @@ code here is `cc` (the skill used `cl`).
   later; the other panes are still named. A pane whose rename failed for
   another reason waits 60 s.
 - Herdr clears a name when the agent exits or its registration is released;
-  the next agent gets the lowest free number again. Names survive state
-  updates and a live handoff (observed on 0.9.5).
-- Turn it off with `callsigns = false`, or change codes in `[callsign_codes]`
-  (see `examples/config.toml`). `scan` lists the names it would give.
+  the counter still counts up, so the freed number is not reused. Names
+  survive state updates and a live handoff (observed on 0.9.5).
+- Turn it off with `callsigns = false`, or add/override codes in
+  `[callsign_codes]` (see `examples/config.toml`). Changes are picked up
+  after restarting the reporter. `scan` lists the names it would give.
+
+```toml
+[callsign_codes]
+gemini = "gm"         # add any Herdr agent kind (`herdr agent start --help`)
+devin = "dv"
+grok = ""             # "" leaves a kind unnamed
+
+[process_names]       # only needed when the binary name differs from the kind
+gemini = ["gemini-cli"]
+```
 
 ## Lifecycle (verified on Herdr 0.9.5)
 

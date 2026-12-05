@@ -45,7 +45,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "status":
         return lifecycle.status(cfg, herdr, paths)
     try:
-        return lifecycle.scan(cfg, herdr)
+        return lifecycle.scan(cfg, herdr, paths=paths)
     except HerdrUnavailable as exc:
         print(f"agent-screen-reporter: Herdr API not reachable: {exc}", file=sys.stderr)
         return 1
