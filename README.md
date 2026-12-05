@@ -113,8 +113,10 @@ Every unnamed live agent gets the name `<code><n>`. The code comes from the
 agent's kind: `opencode` oc, `codex` cx, `claude` cc, `grok` gk, `agy` ag.
 `n` is a unique, monotonically increasing positive number per code: one past
 the highest number ever handed out for it. The high-water mark is kept per
-server in `callsigns-<server>.json` and is also raised by callsign-shaped
-names other tools gave out. Numbers are never reused, not even when an
+server in `callsigns-<server>.json`, and any live name of the form
+`<code><digits>` — a callsign from this reporter, a name another tool gave
+out, or a user-chosen name — raises that code's counter too. Numbers are
+never reused, not even when an
 agent exits or a gap opens: with `oc1` and `oc3` live, the next OpenCode
 agent becomes `oc4`, and after `oc1` exits the next one still counts up
 rather than reusing `oc1`. Claude's code here is `cc` (the herdr-callsign
