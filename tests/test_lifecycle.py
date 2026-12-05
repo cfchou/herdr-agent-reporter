@@ -477,6 +477,20 @@ class CallsignLifecycleTests(Base):
         self.assertEqual(self.h.list_agents()[0]["name"], "oc3")
         self.assertEqual(lifecycle.load_callsign_numbers(self.paths)["oc"], 3)
 
+    def test_save_callsign_numbers_warns_and_naming_continues(self):
+        from agent_screen_reporter.callsign import Namer, DEFAULT_CODES
+        from tests.fakes import FakePane
+        self.h.add(FakePane("w1:p1", "t1", native="opencode"))
+        with mock.patch.object(lifecycle, "write_json", side_effect=OSError("disk full")):
+            with self.assertLogs("asr", logging.WARNING):
+                lifecycle.save_callsign_numbers(self.paths, {"oc": 3})   # warns, does not raise
+            namer = Namer(self.h, DEFAULT_CODES,
+                          on_numbers=lambda nums: lifecycle.save_callsign_numbers(self.paths, nums))
+            with self.assertLogs("asr", logging.WARNING):
+                namer.name_all()                                         # saving fails per rename
+        self.assertEqual(self.h.list_agents()[0]["name"], "oc1")         # naming still worked
+        self.assertEqual(namer.last_numbers, {"oc": 1})
+
     def test_scan_uses_persisted_numbers_without_writing(self):
         from tests.fakes import FakePane
         self.h.add(FakePane("w1:p1", "t1", native="claude"))
