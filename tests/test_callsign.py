@@ -58,6 +58,12 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan(agents, codes),
                          [("w1:p2", "custom", "c1"), ("w1:p3", "claude", "cc6")])
 
+    def test_digit_ending_codes_match_longest_first(self):
+        codes = {"a": "g", "b": "g2"}
+        agents = [a("w1:p1", "b", "g21"), a("w1:p2", "a"), a("w1:p3", "b")]
+        self.assertEqual(plan(agents, codes),                          # g21 is g2's #1, not g's #21
+                         [("w1:p2", "a", "g1"), ("w1:p3", "b", "g22")])
+
     def test_named_agents_and_unknown_kinds_stay(self):
         agents = [a("w1:p1", "codex", "reviewer"), a("w1:p2", "unknown"), a("w1:p3", "pi"),
                   a("w1:p4", None), a("w1:p5", "grok", "")]

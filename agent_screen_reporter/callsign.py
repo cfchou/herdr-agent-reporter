@@ -62,15 +62,16 @@ Rename = Tuple[str, str, str]  # (pane id, kind, callsign)
 
 def _observe_used(codes: Dict[str, str], names: Iterable[str], high: Dict[str, int]) -> bool:
     """Raise ``high`` (code -> highest number seen) from existing callsign
-    names. Returns True when something changed. ``rest.isdigit()`` keeps
-    prefix-overlapping codes apart: for name ``cc5`` and code ``c`` the rest
-    is ``c5``, not digits."""
-    code_set = set(codes.values())
+    names. Returns True when something changed. Codes are tried longest
+    first and a name counts once, so prefix-overlapping codes stay apart —
+    including digit-ending ones: with codes ``g`` and ``g2``, the name
+    ``g21`` belongs to ``g2`` (rest ``1``), not to ``g`` (rest ``21``)."""
+    ordered_codes = sorted(set(codes.values()), key=len, reverse=True)
     changed = False
     for name in names:
         if not isinstance(name, str):
             continue
-        for code in code_set:
+        for code in ordered_codes:
             if not name.startswith(code):
                 continue
             rest = name[len(code):]
@@ -78,10 +79,11 @@ def _observe_used(codes: Dict[str, str], names: Iterable[str], high: Dict[str, i
                 continue
             n = int(rest)
             if len(f"{code}{n + 1}") > MAX_NAME_LEN:
-                continue  # counting past n would not fit a Herdr name
+                break  # counting past n would not fit a Herdr name
             if n > high.get(code, 0):
                 high[code] = n
                 changed = True
+            break
     return changed
 
 
