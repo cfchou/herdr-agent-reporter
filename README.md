@@ -1,6 +1,6 @@
 # Agent Screen Reporter (Herdr plugin)
 
-`local.agent-screen-reporter` solves two problems in Herdr:
+`local.agent-screen-reporter` solves two problems in my Herdr setup:
 
 1. **Detecting and reporting wrapped coding agents that Herdr cannot see on its
    own.** Herdr recognises an agent by the pane's foreground process. When an
@@ -13,6 +13,20 @@
    `herdr pane report-agent --source agent-screen-reporter`. It contains no
    lifecycle rules of its own. Supported kinds: `opencode`, `claude`, `codex`,
    `grok`, `agy`. States: `idle`, `working`, `blocked`, `unknown`.
+
+   - Related open Herdr issues:
+     [herdrdev/herdr#803](https://github.com/herdrdev/herdr/issues/803) (wrapped
+     agents, including `atuin pty-proxy`, `devenv`, `iris`, and editor
+     terminals),
+     [herdrdev/herdr#4837](https://github.com/herdrdev/herdr/issues/4837)
+     (`pane.report_agent` ignored after an `agent_session` is recorded when the
+     foreground process is unrecognised), and
+     [herdrdev/herdr#5191](https://github.com/herdrdev/herdr/issues/5191)
+     (wrappers that `exec` the agent after the 8 s acquisition window).
+   - This workaround may still not work in some cases — for example, agents
+     whose Herdr hook records an `agent_session` on the pane, states detected
+     only from OSC titles/progress, or wrapped agents without a distinctive
+     title, label, or mapping (see [Limitations](#limitations)).
 
 2. **Automatically assigning short callsigns to unnamed live agents.** As soon
    as Herdr reports any unnamed live agent (whether detected natively by Herdr,
